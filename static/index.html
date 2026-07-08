@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DX Transaction Flow</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-2: #273449;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --nifi: #3b82f6;
+      --dx: #a855f7;
+      --ok: #22c55e;
+      --accent: #f59e0b;
+      --code-bg: #0b1220;
+      --add: #22c55e;
+      --del: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      padding: 16px 24px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    header h1 { margin: 0; font-size: 18px; }
+    header .sub { font-size: 12px; color: var(--muted); }
+    .status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); margin-right: 6px; }
+    .status-dot.live { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+
+    .container { max-width: 1200px; margin: 0 auto; padding: 20px 24px 40px; }
+
+    /* Pipeline diagram */
+    .pipeline {
+      display: flex;
+      align-items: stretch;
+      gap: 0;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    .node {
+      flex: 1;
+      text-align: center;
+      padding: 16px 10px;
+      border-radius: 10px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      position: relative;
+    }
+    .node .icon { font-size: 26px; }
+    .node .name { font-weight: 700; margin-top: 6px; }
+    .node .desc { font-size: 11px; color: var(--muted); margin-top: 4px; }
+    .node.nifi { border-color: var(--nifi); }
+    .node.dx { border-color: var(--dx); }
+    .node.pulse { animation: pulse 0.9s ease-out; }
+    @keyframes pulse {
+      0% { box-shadow: 0 0 0 0 rgba(168,85,247,0.6); }
+      100% { box-shadow: 0 0 0 18px rgba(168,85,247,0); }
+    }
+    .arrow {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      padding: 0 12px;
+      min-width: 90px;
+    }
+    .arrow .label { font-size: 10px; color: var(--muted); margin-bottom: 4px; text-align: center; }
+    .arrow .line { font-size: 20px; color: var(--accent); }
+    @media (max-width: 720px) {
+      .pipeline { flex-direction: column; gap: 8px; }
+      .arrow { flex-direction: row; min-width: auto; padding: 4px; }
+      .arrow .line { transform: rotate(90deg); }
+    }
+
+    /* Tester */
+    .tester {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 20px;
+    }
+    .tester h2 { margin: 0 0 10px; font-size: 14px; }
+    .tester textarea {
+      width: 100%;
+      min-height: 120px;
+      background: var(--code-bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      font-family: "SFMono-Regular", Consolas, monospace;
+      font-size: 12px;
+      resize: vertical;
+    }
+    .tester-bar { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+    button {
+      cursor: pointer; border: none; border-radius: 8px; font-size: 13px; font-weight: 600; padding: 9px 16px;
+    }
+    button.primary { background: var(--dx); color: #fff; }
+    button.primary:hover { filter: brightness(1.1); }
+    button.ghost { background: transparent; border: 1px solid var(--border); color: var(--text); }
+    .tester-msg { font-size: 12px; color: var(--muted); }
+
+    /* Transactions */
+    .tx-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+    .tx-head h2 { margin: 0; font-size: 14px; }
+    .tx-list { display: flex; flex-direction: column; gap: 12px; }
+    .tx {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .tx-summary {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 16px;
+      cursor: pointer;
+    }
+    .tx-summary:hover { background: var(--panel-2); }
+    .tx-id { font-weight: 700; color: var(--dx); font-size: 13px; min-width: 40px; }
+    .tx-time { font-size: 11px; color: var(--muted); }
+    .tx-chips { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; }
+    .chip {
+      font-size: 11px; background: var(--panel-2); border: 1px solid var(--border);
+      border-radius: 999px; padding: 2px 10px; display: inline-flex; align-items: center; gap: 6px;
+    }
+    .chip .old { color: var(--muted); text-decoration: line-through; }
+    .chip .arrow-i { color: var(--accent); }
+    .chip .new { color: var(--ok); font-weight: 600; }
+    .chip.nochange .new { color: var(--muted); font-weight: 400; }
+    .tx-toggle { font-size: 12px; color: var(--muted); }
+    .tx-body { display: none; grid-template-columns: 1fr 1fr; gap: 12px; padding: 0 16px 16px; }
+    .tx.open .tx-body { display: grid; }
+    @media (max-width: 720px) { .tx-body { grid-template-columns: 1fr; } }
+    .payload h4 { margin: 0 0 6px; font-size: 12px; color: var(--muted); }
+    .payload.in h4 { color: var(--nifi); }
+    .payload.out h4 { color: var(--dx); }
+    pre {
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      margin: 0;
+      overflow: auto;
+      font-size: 12px;
+      max-height: 300px;
+    }
+    pre .hl { background: rgba(34,197,94,0.18); border-radius: 3px; }
+    .empty { text-align: center; color: var(--muted); padding: 40px; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>DX &mdash; Transaction Flow</h1>
+      <div class="sub">NiFi &rarr; DX <code>/transform</code> (ClientCode &rarr; ClientCode_DX) &rarr; NiFi &rarr; target API</div>
+    </div>
+    <div class="sub"><span id="liveDot" class="status-dot"></span><span id="liveText">connecting…</span></div>
+  </header>
+
+  <div class="container">
+    <!-- Pipeline diagram -->
+    <div class="pipeline">
+      <div class="node nifi" id="nodeNifiIn">
+        <div class="icon">&#128228;</div>
+        <div class="name">NiFi</div>
+        <div class="desc">POSTs payload</div>
+      </div>
+      <div class="arrow">
+        <div class="label">original JSON</div>
+        <div class="line">&#10230;</div>
+      </div>
+      <div class="node dx" id="nodeDx">
+        <div class="icon">&#9881;&#65039;</div>
+        <div class="name">DX /transform</div>
+        <div class="desc">ClientCode &rarr; ClientCode_DX</div>
+      </div>
+      <div class="arrow">
+        <div class="label">modified JSON</div>
+        <div class="line">&#10230;</div>
+      </div>
+      <div class="node nifi" id="nodeNifiOut">
+        <div class="icon">&#128229;</div>
+        <div class="name">NiFi</div>
+        <div class="desc">forwards onward</div>
+      </div>
+    </div>
+
+    <!-- Tester -->
+    <div class="tester">
+      <h2>Simulate a NiFi request</h2>
+      <textarea id="testPayload">{
+  "Products": [
+    { "ClientCode": "KL", "ProductCode": "P-1" },
+    { "ClientCode": "ABC", "ProductCode": "P-2" }
+  ],
+  "OrderRef": "SO-1001"
+}</textarea>
+      <div class="tester-bar">
+        <button class="primary" id="sendBtn">Send to /transform</button>
+        <span class="tester-msg" id="testMsg"></span>
+      </div>
+    </div>
+
+    <!-- Transactions -->
+    <div class="tx-head">
+      <h2>Recent transactions</h2>
+      <button class="ghost" id="refreshBtn">Refresh</button>
+    </div>
+    <div class="tx-list" id="txList">
+      <div class="empty">No transactions yet. Send one above or wait for NiFi traffic.</div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+      const $ = (id) => document.getElementById(id);
+      const txList = $("txList");
+      let lastTopId = 0;
+
+      function esc(s) {
+        return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      }
+
+      // Pretty-print JSON, highlighting any value ending in _DX.
+      function highlightJson(obj) {
+        const raw = JSON.stringify(obj, null, 2);
+        return esc(raw).replace(/&quot;([^&quot;]*_DX)&quot;/g,
+          '&quot;<span class="hl">$1</span>&quot;');
+      }
+
+      function renderChips(changes) {
+        if (!changes || !changes.length) {
+          return '<span class="chip nochange"><span class="new">no ClientCode changes</span></span>';
+        }
+        return changes.map((c) => {
+          const changed = c.from !== c.to;
+          if (changed) {
+            return '<span class="chip"><span class="old">' + esc(c.from) +
+              '</span><span class="arrow-i">&#10230;</span><span class="new">' + esc(c.to) + '</span></span>';
+          }
+          return '<span class="chip nochange"><span class="new">' + esc(c.to) + ' (already _DX)</span></span>';
+        }).join("");
+      }
+
+      function renderTx(tx) {
+        const div = document.createElement("div");
+        div.className = "tx";
+        div.innerHTML =
+          '<div class="tx-summary">' +
+            '<span class="tx-id">#' + tx.id + '</span>' +
+            '<div class="tx-chips">' + renderChips(tx.changes) + '</div>' +
+            '<span class="tx-time">' + new Date(tx.timestamp).toLocaleTimeString() + '</span>' +
+            '<span class="tx-toggle">&#9662;</span>' +
+          '</div>' +
+          '<div class="tx-body">' +
+            '<div class="payload in"><h4>&#128228; Incoming from NiFi</h4><pre>' +
+              highlightJson(tx.incoming) + '</pre></div>' +
+            '<div class="payload out"><h4>&#9881;&#65039; Modified (returned to NiFi)</h4><pre>' +
+              highlightJson(tx.outgoing) + '</pre></div>' +
+          '</div>';
+        div.querySelector(".tx-summary").addEventListener("click", () => div.classList.toggle("open"));
+        return div;
+      }
+
+      function pulse() {
+        ["nodeNifiIn", "nodeDx", "nodeNifiOut"].forEach((id, i) => {
+          setTimeout(() => {
+            const el = $(id);
+            el.classList.add("pulse");
+            setTimeout(() => el.classList.remove("pulse"), 900);
+          }, i * 250);
+        });
+      }
+
+      function render(list) {
+        if (!list.length) {
+          txList.innerHTML = '<div class="empty">No transactions yet. Send one above or wait for NiFi traffic.</div>';
+          return;
+        }
+        txList.innerHTML = "";
+        list.forEach((tx) => txList.appendChild(renderTx(tx)));
+      }
+
+      async function poll() {
+        try {
+          const res = await fetch("/transactions");
+          const data = await res.json();
+          $("liveDot").classList.add("live");
+          $("liveText").textContent = "live \u00b7 " + data.count + " recorded";
+          const list = data.transactions || [];
+          if (list.length && list[0].id !== lastTopId) {
+            if (lastTopId !== 0) pulse();
+            lastTopId = list[0].id;
+          }
+          render(list);
+        } catch (e) {
+          $("liveDot").classList.remove("live");
+          $("liveText").textContent = "disconnected";
+        }
+      }
+
+      async function sendTest() {
+        const msg = $("testMsg");
+        let payload;
+        try {
+          payload = JSON.parse($("testPayload").value);
+        } catch (e) {
+          msg.textContent = "Invalid JSON: " + e.message;
+          msg.style.color = "var(--del)";
+          return;
+        }
+        msg.style.color = "var(--muted)";
+        msg.textContent = "Sending…";
+        try {
+          const res = await fetch("/transform", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          msg.textContent = "Sent. Transaction recorded below.";
+          await poll();
+        } catch (e) {
+          msg.style.color = "var(--del)";
+          msg.textContent = "Failed: " + e.message;
+        }
+      }
+
+      $("sendBtn").addEventListener("click", sendTest);
+      $("refreshBtn").addEventListener("click", poll);
+
+      poll();
+      setInterval(poll, 3000);
+    })();
+  </script>
+</body>
+</html>
