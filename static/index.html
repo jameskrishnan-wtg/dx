@@ -118,6 +118,10 @@
     button.primary { background: var(--dx); color: #fff; }
     button.primary:hover { filter: brightness(1.1); }
     button.ghost { background: transparent; border: 1px solid var(--border); color: var(--text); }
+    #testMethod {
+      background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; font-size: 13px; font-weight: 600; padding: 9px 12px; cursor: pointer;
+    }
     .tester-msg { font-size: 12px; color: var(--muted); }
 
     /* Transactions */
@@ -139,6 +143,12 @@
     }
     .tx-summary:hover { background: var(--panel-2); }
     .tx-id { font-weight: 700; color: var(--dx); font-size: 13px; min-width: 40px; }
+    .tx-badge {
+      font-size: 10px; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase;
+      border-radius: 999px; padding: 2px 8px; border: 1px solid var(--border);
+    }
+    .tx-badge.map { color: var(--dx); border-color: var(--dx); }
+    .tx-badge.pass { color: var(--nifi); border-color: var(--nifi); }
     .tx-time { font-size: 11px; color: var(--muted); }
     .tx-chips { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; }
     .chip {
@@ -218,6 +228,10 @@
   "OrderRef": "SO-1001"
 }</textarea>
       <div class="tester-bar">
+        <select id="testMethod" title="Original request method NiFi forwards via X-Target-Method">
+          <option value="POST">POST &middot; map (ClientCode_DX)</option>
+          <option value="GET">GET &middot; pass-through (no mapping)</option>
+        </select>
         <button class="primary" id="sendBtn">Send to /transform</button>
         <span class="tester-msg" id="testMsg"></span>
       </div>
@@ -251,7 +265,11 @@
           '&quot;<span class="hl">$1</span>&quot;');
       }
 
-      function renderChips(changes) {
+      function renderChips(tx) {
+        if (tx.passthrough) {
+          return '<span class="chip nochange"><span class="new">pass-through &mdash; no mapping</span></span>';
+        }
+        const changes = tx.changes;
         if (!changes || !changes.length) {
           return '<span class="chip nochange"><span class="new">no ClientCode changes</span></span>';
         }
@@ -268,17 +286,24 @@
       function renderTx(tx) {
         const div = document.createElement("div");
         div.className = "tx";
+        const badge = tx.passthrough
+          ? '<span class="tx-badge pass">' + esc(tx.method || 'GET') + ' &middot; pass</span>'
+          : '<span class="tx-badge map">' + esc(tx.method || 'POST') + ' &middot; map</span>';
+        const outHead = tx.passthrough
+          ? '&#128233; Pass-through (returned unchanged)'
+          : '&#9881;&#65039; Modified (returned to NiFi)';
         div.innerHTML =
           '<div class="tx-summary">' +
             '<span class="tx-id">#' + tx.id + '</span>' +
-            '<div class="tx-chips">' + renderChips(tx.changes) + '</div>' +
+            badge +
+            '<div class="tx-chips">' + renderChips(tx) + '</div>' +
             '<span class="tx-time">' + new Date(tx.timestamp).toLocaleTimeString() + '</span>' +
             '<span class="tx-toggle">&#9662;</span>' +
           '</div>' +
           '<div class="tx-body">' +
             '<div class="payload in"><h4>&#128228; Incoming from NiFi</h4><pre>' +
               highlightJson(tx.incoming) + '</pre></div>' +
-            '<div class="payload out"><h4>&#9881;&#65039; Modified (returned to NiFi)</h4><pre>' +
+            '<div class="payload out"><h4>' + outHead + '</h4><pre>' +
               highlightJson(tx.outgoing) + '</pre></div>' +
           '</div>';
         div.querySelector(".tx-summary").addEventListener("click", () => div.classList.toggle("open"));
@@ -335,9 +360,13 @@
         msg.style.color = "var(--muted)";
         msg.textContent = "Sending…";
         try {
+          const method = $("testMethod").value;
           const res = await fetch("/transform", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+              "Content-Type": "application/json",
+              "X-Target-Method": method,
+            },
             body: JSON.stringify(payload),
           });
           if (!res.ok) throw new Error("HTTP " + res.status);

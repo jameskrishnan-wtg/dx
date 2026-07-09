@@ -28,6 +28,10 @@ app = FastAPI(title="DX Transformer", version="1.0.0")
 # Suffix appended to each ClientCode value.
 DX_SUFFIX = "_DX"
 
+# Header NiFi forwards carrying the original request method (GET/POST).
+# A GET means the message needs no mapping and is passed through untouched.
+METHOD_HEADER = "X-Target-Method"
+
 # Folder holding the single-page transaction-flow UI.
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
@@ -84,17 +88,31 @@ async def health_check() -> HealthResponse:
 
 
 @app.post("/transform", response_model=None)
-async def transform(payload: TransformRequest) -> dict[str, Any]:
-    """Modify ``ClientCode`` values and echo back the full payload."""
+async def transform(payload: TransformRequest, request: Request) -> dict[str, Any]:
+    """Transform ``ClientCode`` values, or pass the payload through untouched.
+
+    NiFi forwards the original request method via the ``X-Target-Method``
+    header. When that method is ``GET`` the message needs no mapping and is
+    echoed back unchanged; otherwise ``_DX`` is appended to every ClientCode.
+    """
     global _transaction_counter
+
+    original_method = request.headers.get(METHOD_HEADER, "POST").upper()
+    passthrough = original_method == "GET"
 
     # Preserve incoming field order and all extra fields.
     incoming = payload.model_dump()
-    logger.info("IN  /transform: %s", incoming)
+    logger.info("IN  /transform (%s): %s", original_method, incoming)
 
-    # Transform a fresh copy so the recorded "before" snapshot stays untouched.
-    modified, changes = transform_payload(payload.model_dump())
-    logger.info("OUT /transform: %s", modified)
+    if passthrough:
+        # No mapping required — return the payload exactly as received.
+        modified = payload.model_dump()
+        changes: list[dict[str, str]] = []
+        logger.info("OUT /transform: pass-through (no mapping)")
+    else:
+        # Transform a fresh copy so the recorded "before" snapshot stays untouched.
+        modified, changes = transform_payload(payload.model_dump())
+        logger.info("OUT /transform: %s", modified)
 
     # Record the transaction for the flow UI.
     _transaction_counter += 1
@@ -102,6 +120,8 @@ async def transform(payload: TransformRequest) -> dict[str, Any]:
         {
             "id": _transaction_counter,
             "timestamp": datetime.now(timezone.utc).isoformat(),
+            "method": original_method,
+            "passthrough": passthrough,
             "changes": changes,
             "incoming": incoming,
             "outgoing": modified,
